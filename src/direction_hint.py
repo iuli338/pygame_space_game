@@ -10,7 +10,7 @@ import pygame
 
 from . import config
 from .camera import Camera
-from .planet import Planet
+from .big_space_entity import BigSpaceEntity
 from .player import Player
 
 
@@ -22,8 +22,14 @@ class DirectionHintSystem:
         self._warning = pygame.image.load(
             str(config.HINT_WARNING_SPRITE)
         ).convert_alpha()
+        self._sun_warning_thumb: pygame.Surface | None = (
+            pygame.image.load(str(config.SUN_WARNING_THUMB)).convert_alpha()
+            if config.SUN_WARNING_THUMB.exists()
+            else None
+        )
         self._font = pygame.font.SysFont(None, config.HINT_DIST_TEXT_SIZE)
         self._time = 0.0
+        self._warning_phase = 0.0  # radians; accumulates at current blink rate
 
     def update(self, dt: float) -> None:
         self._time += dt
@@ -81,7 +87,8 @@ class DirectionHintSystem:
         window: pygame.Surface,
         camera: Camera,
         player: Player,
-        planets: list[Planet],
+        planets: list[BigSpaceEntity],
+        dt: float,
     ) -> None:
         if not self.enabled:
             return
@@ -132,15 +139,16 @@ class DirectionHintSystem:
         if sun is not None:
             au = math.hypot(sun.x - player.x, sun.y - player.y) / config.WORLD_UNITS_PER_AU
             if au < config.SUN_WARNING_START_AU:
-                self._draw_sun_warning(window, camera, sun, au, sun_hint_rect)
+                self._draw_sun_warning(window, camera, sun, au, sun_hint_rect, dt)
 
     def _draw_sun_warning(
         self,
         window: pygame.Surface,
         camera: Camera,
-        sun: Planet,
+        sun: BigSpaceEntity,
         au: float,
         sun_hint_rect: pygame.Rect | None,
+        dt: float,
     ) -> None:
         """Blinking warning icon; follows the sun thumbnail if present, or sits
         at the screen edge pointing toward the sun if not."""
@@ -151,19 +159,33 @@ class DirectionHintSystem:
             config.SUN_WARNING_BLINK_HZ_MIN
             + (config.SUN_WARNING_BLINK_HZ_MAX - config.SUN_WARNING_BLINK_HZ_MIN) * t
         )
-        on = math.sin(self._time * math.tau * hz) >= 0
-        if not on:
-            return
+        # Integrate phase so the blink stays smooth when hz changes (as the
+        # player moves). Multiplying _time by a changing hz retroactively
+        # shifts the phase and causes rapid flicker.
+        self._warning_phase += math.tau * hz * dt
+        on = math.sin(self._warning_phase) >= 0
 
         if sun_hint_rect is not None:
+            # Off-screen hint is already shown; pulse the warning next to it.
+            if not on:
+                return
             wrect = self._warning.get_rect(
                 midleft=(
                     sun_hint_rect.right + config.HINT_WARNING_GAP,
                     sun_hint_rect.centery,
                 )
             )
-        else:
-            wx, wy = self._entity_window_pos(sun.x, sun.y, camera)
-            ex, ey = self._edge_point(wx, wy)
-            wrect = self._warning.get_rect(center=(int(ex), int(ey)))
-        window.blit(self._warning, wrect.topleft)
+            window.blit(self._warning, wrect.topleft)
+            return
+
+        # Sun is on-screen: pin a persistent danger panel to the top-left corner.
+        # The thumbnail stays steady; only the warning icon pulses.
+        margin = config.HINT_CORNER_MARGIN
+        thumb = self._sun_warning_thumb or sun.thumbnail
+        trect = thumb.get_rect(topleft=(margin, margin))
+        window.blit(thumb, trect.topleft)
+        if on:
+            wrect = self._warning.get_rect(
+                midleft=(trect.right + config.HINT_WARNING_GAP, trect.centery)
+            )
+            window.blit(self._warning, wrect.topleft)

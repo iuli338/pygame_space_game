@@ -16,6 +16,10 @@ class Camera:
     def zoom(self) -> float:
         return config.ZOOM_LEVELS[self._zoom_index]
 
+    @property
+    def zoom_index(self) -> int:
+        return self._zoom_index
+
     def zoom_in(self) -> None:
         if self._zoom_index > 0:
             self._zoom_index -= 1
@@ -29,11 +33,7 @@ class Camera:
         self.y = target_y
 
     def world_to_screen(self, wx: float, wy: float) -> tuple[float, float]:
-        """Map a world point onto the (unscaled) world surface.
-
-        Zoom is applied later by scaling the whole world surface, so this
-        stays a pure translation that centers the camera target.
-        """
-        sx = (wx - self.x) + self.render_w / 2
-        sy = (wy - self.y) + self.render_h / 2
+        """Map a world point onto the final window, applying zoom around the camera center."""
+        sx = (wx - self.x) * self.zoom + self.render_w / 2
+        sy = (wy - self.y) * self.zoom + self.render_h / 2
         return sx, sy

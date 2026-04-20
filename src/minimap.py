@@ -12,7 +12,7 @@ import math
 import pygame
 
 from . import config
-from .planet import Planet
+from .big_space_entity import BigSpaceEntity
 from .player import Player
 
 
@@ -46,14 +46,65 @@ class Minimap:
     def _in_bounds(self, mx: float, my: float, margin: int = 0) -> bool:
         return -margin <= mx < self.size + margin and -margin <= my < self.size + margin
 
+    def contains_window_pos(self, window_pos: tuple[int, int]) -> bool:
+        """True if `window_pos` is over the minimap surface."""
+        x, y = window_pos
+        ox, oy = self.screen_pos
+        return ox <= x < ox + self.size and oy <= y < oy + self.size
+
+    def entity_at_window_pos(
+        self,
+        window_pos: tuple[int, int],
+        planets: list[BigSpaceEntity],
+        pick_radius: int = 6,
+    ) -> BigSpaceEntity | None:
+        """Return the entity whose blip is closest to a minimap click, if any.
+
+        Uses `pick_radius` as slack so tiny blips are easier to grab.
+        """
+        if not self.contains_window_pos(window_pos):
+            return None
+        ox, oy = self.screen_pos
+        mx = window_pos[0] - ox
+        my = window_pos[1] - oy
+        best = None
+        best_d = pick_radius + 1
+        for p in planets:
+            px, py = self._world_to_map(p.x, p.y)
+            if not self._in_bounds(px, py, pick_radius):
+                continue
+            d = math.hypot(mx - px, my - py)
+            if d < best_d:
+                best_d = d
+                best = p
+        return best
+
     def draw(
         self,
         window: pygame.Surface,
         player: Player,
-        planets: list[Planet],
+        planets: list[BigSpaceEntity],
+        target: BigSpaceEntity | None = None,
     ) -> None:
         surf = pygame.Surface((self.size, self.size), pygame.SRCALPHA)
         surf.fill(config.MINIMAP_BG_COLOR)
+
+        # Orbit rings for landable entities (one per planet, centered on the sun)
+        cx = cy = self.size / 2
+        for planet in planets:
+            if not getattr(planet, "landable", False):
+                continue
+            r_world = math.hypot(planet.x, planet.y)
+            r_map = int(r_world * self.scale)
+            if r_map <= 0 or r_map > self.size:
+                continue
+            pygame.draw.circle(
+                surf,
+                (*config.ORBIT_RING_COLOR, config.ORBIT_RING_ALPHA),
+                (int(cx), int(cy)),
+                r_map,
+                width=1,
+            )
 
         # Planets (each uses its own blip texture — sun included)
         for planet in planets:
@@ -61,6 +112,26 @@ class Minimap:
             if self._in_bounds(px, py, max(planet.minimap_blip.get_size())):
                 rect = planet.minimap_blip.get_rect(center=(int(px), int(py)))
                 surf.blit(planet.minimap_blip, rect.topleft)
+                if planet is target:
+                    pygame.draw.circle(
+                        surf,
+                        config.TARGET_RING_COLOR,
+                        (int(px), int(py)),
+                        config.TARGET_MINIMAP_RING_RADIUS,
+                        width=config.TARGET_RING_WIDTH,
+                    )
+
+        # Line from player to selected target (drawn under the player blip).
+        if target is not None:
+            plx, ply = self._world_to_map(player.x, player.y)
+            tx, ty = self._world_to_map(target.x, target.y)
+            pygame.draw.line(
+                surf,
+                config.TARGET_LINE_COLOR,
+                (plx, ply),
+                (tx, ty),
+                config.TARGET_LINE_WIDTH_MINIMAP,
+            )
 
         # Blinking player blip — rotated to match player facing
         on = (math.sin(self._time * math.tau * config.MINIMAP_PLAYER_BLINK_HZ) >= 0)
